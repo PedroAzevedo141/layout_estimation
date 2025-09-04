@@ -1,0 +1,75 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+*.log
+*.sqlite3
+*.db
+*.csv
+*.tsv
+*.h5
+*.ckpt
+*.pth
+*.pt
+*.onnx
+*.npz
+*.npy
+*.env
+.env*
+.venv/
+venv/
+ENV/
+.envrc
+.idea/
+.vscode/
+.DS_Store
+*.bak
+*.swp
+*.swo
+*.tmp
+*.tensorboard/
+results/
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+# VSCode
+.vscode/
+# Testes
+htmlcov/
+.coverage
+.tox/
+.pytest_cache/
+# Outros
+*.tar.gz
+*.zip
+*.gz
+*.tar
+*.rar
+*.7z
+*.pdf
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.bmp
+*.tiff
+*.gif
+*.svg
+# Modelos
+weights/
+checkpoints/
+# Docker
+*.dockerignore
+Dockerfile
+# Backup
+*~
+# System
+Thumbs.db
+
+imgs/
