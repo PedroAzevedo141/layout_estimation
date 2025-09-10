@@ -1,3 +1,4 @@
+import os
 import open3d as o3d
 import cv2
 import numpy as np
@@ -5,7 +6,7 @@ import json
 
 from depth_map import img_to_depth
 from segment_room_layout import segment_layout
-from utils import calcular_pontos_3d
+from utils import calcular_pontos_3d, calculate_intrinsic_matrix
 
 # Path to the image
 image_path = 'imgs/WIN_20250402_10_21_51_Pro.jpg'
@@ -25,15 +26,15 @@ img_layout_seg = segment_layout(img)
 
 img_depth = img_to_depth(img)
 
-# cv2.imwrite('results/img_rgb.png', cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
-# seg_color = cv2.applyColorMap(
-#     (img_layout_seg * 50).astype('uint8'), cv2.COLORMAP_VIRIDIS)
-# cv2.imwrite('results/img_layout_seg.png', seg_color)
-# img_depth_m = img_depth.astype(np.float32).copy()  # mantém em metros (ou relativo do DA2)
-# viz = (img_depth_m - np.nanmin(img_depth_m)) / (np.nanmax(img_depth_m) - np.nanmin(img_depth_m) + 1e-9)
-# cv2.imwrite('results/img_depth_viz.png', (viz * 255).astype(np.uint8))  # só visual
+cv2.imwrite('results/img_rgb.png', cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+seg_color = cv2.applyColorMap(
+    (img_layout_seg * 50).astype('uint8'), cv2.COLORMAP_VIRIDIS)
+cv2.imwrite('results/img_layout_seg.png', seg_color)
+img_depth_m = img_depth.astype(np.float32).copy()  # mantém em metros (ou relativo do DA2)
+viz = (img_depth_m - np.nanmin(img_depth_m)) / (np.nanmax(img_depth_m) - np.nanmin(img_depth_m) + 1e-9)
+cv2.imwrite('results/img_depth_viz.png', (viz * 255).astype(np.uint8))  # só visual
 
-# print('Imagens salvas em results/')
+print('Imagens salvas em results/')
 
 # ---------------------------------------------------------------------
 
@@ -43,7 +44,14 @@ depth_m = img_depth.astype(np.float32).copy()
 # 1) Carrega intrínsecas do JSON
 with open("poly_config.json", "r") as f:
     cfg = json.load(f)
-K = np.array(cfg["matrix"], dtype=np.float32)
+
+image_height, image_width = img.shape[:2]
+
+if cfg["focal_length"] == 0 or cfg["sensor_height"] == 0 or cfg["sensor_width"] == 0:
+    K = np.array(cfg["matrix"], dtype=np.float32)
+else:
+    K = calculate_intrinsic_matrix(cfg, image_width, image_height)
+
 fx, fy = float(K[0, 0]), float(K[1, 1])
 cx, cy = float(K[0, 2]), float(K[1, 2])
 
@@ -55,56 +63,6 @@ Y = (v - cy) / fy * Z
 pts = np.stack([X, Y, Z], axis=-1)  # (H,W,3)
 
 # # ---------------------------------------------------------------------
-
-# # IDs do seu segmentador
-# LABELS = {"front": 1, "left": 2, "right": 3, "floor": 4, "ceiling": 5}
-
-# # 0) checa / iguala resoluções
-# Hd, Wd = depth_m.shape[:2]
-# Hs, Ws = img_layout_seg.shape[:2]
-# if (Hd, Wd) != (Hs, Ws):
-#     img_layout_seg = cv2.resize(
-#         img_layout_seg, (Wd, Hd), interpolation=cv2.INTER_NEAREST)
-
-# # 1) Seleciona a máscara do chão e dá uma “engordada” (fecha buracos)
-# m_floor = (img_layout_seg == LABELS["floor"]).astype(np.uint8)
-# m_floor = cv2.morphologyEx(m_floor, cv2.MORPH_CLOSE,
-#                            np.ones((7, 7), np.uint8), iterations=2)
-# print("pixels floor:", int(m_floor.sum()))
-# if m_floor.sum() < 200:
-#     raise ValueError(
-#         "Floor muito pequeno — confirme a máscara e tente aumentar kernel/iters.")
-
-# # 2) Coleta pontos 3D do chão a partir de pts (H,W,3)
-# P = pts[m_floor.astype(bool)]
-# P = P[np.isfinite(P).all(axis=1)]
-# # poda leve por profundidade (evita outliers)
-# if P.shape[0] > 1500:
-#     z = P[:, 2]
-#     ql, qh = np.quantile(z, [0.01, 0.99])
-#     P = P[(z >= ql) & (z <= qh)]
-
-# print("pontos para chão:", P.shape[0])
-# if P.shape[0] < 50:
-#     raise ValueError("Poucos pontos válidos para o chão após limpeza.")
-
-# # 3) Ajuste do plano por SVD: n·x + d = 0, ||n||=1
-# C = P.mean(axis=0)
-# Q = P - C
-# _, _, Vt = np.linalg.svd(Q, full_matrices=False)
-# n_floor = Vt[-1]
-# n_floor = n_floor / (np.linalg.norm(n_floor) + 1e-9)
-# d_floor = -float(n_floor @ C)
-
-# # Convenção de “up”: queremos que o componente Y seja positivo
-# if n_floor[1] < 0:
-#     n_floor = -n_floor
-#     d_floor = -d_floor
-
-# print("[FLOOR] n =", n_floor, "  d =", d_floor)
-
-# # ---------------------------------------------------------------------
-
 
 # IDs do seu segmentador:
 LABELS = {"front": 1, "left": 2, "right": 3, "floor": 4, "ceiling": 5}
@@ -377,85 +335,3 @@ print(f"  câmera → parede frontal ≈ {dist_cam_to_front_m_adj:.3f} m")
 planes_final = planes_scaled
 
 # ---------------------------------------------------------------------
-
-
-# ================= CONSTRUIR CUBO (6 faces) =================
-# 1) Direções a, b, c a partir da face frontal
-a_dir = v_FRF_s - v_FLF_s                      # largura (eixo X do quarto)
-b_dir = v_CLF_s - v_FLF_s                      # altura  (eixo Y)
-# profundidade = -normal(front) para apontar "para dentro"
-# usa normal travada no Manhattan
-c_dir = -front_s[0]
-# normaliza direções
-
-
-def nrm(v):
-    n = np.linalg.norm(v)
-    return v / (n + 1e-9)
-
-
-a_dir = nrm(a_dir)
-b_dir = nrm(b_dir)
-c_dir = nrm(c_dir)
-
-# 2) Tamanho da aresta do CUBO
-S = height_m_adj   # cubo com aresta igual à altura alvo (ex.: 2.70 m)
-# Se preferir outro tamanho: S = 2.50, etc.
-
-# 3) Reconstituir os 8 vértices do cubo (frente e trás)
-# Base: canto inferior-esquerdo da parede frontal
-FLF = v_FLF_s
-FRF = FLF + a_dir * S
-CLF = FLF + b_dir * S
-CRF = FLF + a_dir * S + b_dir * S
-
-# Face de trás (back) a uma profundidade S
-FLB = FLF + c_dir * S
-FRB = FRF + c_dir * S
-CLB = CLF + c_dir * S
-CRB = CRF + c_dir * S
-
-# 4) Montar malha (6 faces, 12 triângulos)
-verts = np.array([FLF, FRF, CRF, CLF,   # 0..3  (FRONT, CCW visto de fora)
-                  FLB, FRB, CRB, CLB])  # 4..7  (BACK)
-
-# índices das faces (triângulos) — orientação CCW por fora
-tris = np.array([
-    # FRONT  (0,1,2,3)
-    [0, 1, 2], [0, 2, 3],
-    # BACK   (4,6,5,4,7,6)  (espelhado)
-    [4, 6, 5], [4, 7, 6],
-    # LEFT   (0,3,7,4)
-    [0, 3, 7], [0, 7, 4],
-    # RIGHT  (1,5,6,2)
-    [1, 5, 6], [1, 6, 2],
-    # FLOOR  (0,4,5,1)
-    [0, 4, 5], [0, 5, 1],
-    # CEILING(3,2,6,7)
-    [3, 2, 6], [3, 6, 7],
-], dtype=int)
-
-mesh = o3d.geometry.TriangleMesh(
-    vertices=o3d.utility.Vector3dVector(verts),
-    triangles=o3d.utility.Vector3iVector(tris)
-)
-mesh.compute_vertex_normals()
-o3d.io.write_triangle_mesh("results/room_cube.glb",
-                           mesh, write_triangle_uvs=False)
-print("[OK] Exportado CUBO: results/room_cube.glb")
-
-# (opcional) visualizar como wireframe rápido
-try:
-    ls = o3d.geometry.LineSet(
-        points=o3d.utility.Vector3dVector(verts),
-        lines=o3d.utility.Vector2iVector(
-            np.array([
-                [0, 1], [1, 2], [2, 3], [3, 0],   # front
-                [4, 5], [5, 6], [6, 7], [7, 4],   # back
-                [0, 4], [1, 5], [2, 6], [3, 7],   # arestas ligando front-back
-            ], dtype=int)
-        )
-    )
-    o3d.visualization.draw_geometries([ls])
-except Exception as e:
-    print("Wireframe Open3D indisponível:", e)
